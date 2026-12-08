@@ -4,7 +4,7 @@ import logging
 import os
 from typing import Generator
 
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from backend.config import settings
@@ -43,6 +43,19 @@ def _build_engine():
 
 engine, active_database_url = _build_engine()
 SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False, expire_on_commit=False)
+
+
+def ensure_schema_columns(target_engine=engine) -> None:
+    """Create missing tables and idempotently add new columns to existing tables."""
+    Base.metadata.create_all(bind=target_engine)
+    inspector = inspect(target_engine)
+    if "copilot_audit_logs" in inspector.get_table_names():
+        existing_cols = {c["name"] for c in inspector.get_columns("copilot_audit_logs")}
+        with target_engine.begin() as conn:
+            if "latency_ms" not in existing_cols:
+                conn.execute(text("ALTER TABLE copilot_audit_logs ADD COLUMN latency_ms INTEGER"))
+            if "grounding_score" not in existing_cols:
+                conn.execute(text("ALTER TABLE copilot_audit_logs ADD COLUMN grounding_score NUMERIC(4, 2)"))
 
 
 def get_db() -> Generator[Session, None, None]:

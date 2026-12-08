@@ -124,6 +124,8 @@ class AuditLog(Base):
     approval_decision: Mapped[str] = mapped_column(String(48), default="pending", nullable=False)
     approved_by: Mapped[str | None] = mapped_column(String(80), nullable=True)
     final_status: Mapped[str] = mapped_column(String(48), nullable=False)
+    latency_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    grounding_score: Mapped[float | None] = mapped_column(Numeric(4, 2), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 

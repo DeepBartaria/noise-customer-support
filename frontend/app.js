@@ -261,8 +261,30 @@ function renderCopilotWorkbench(ticket) {
   qs("#rejectBtn").disabled = !hasDraft;
   qs("#escalateBtn").disabled = !hasDraft;
 
+  // Verified order snapshot (if retrieved)
+  const snapBox = qs("#orderSnapshotCard");
+  const snap = ticket.known_facts?.order_snapshot;
+  if (snap) {
+    snapBox.classList.remove("hidden");
+    snapBox.innerHTML = `
+      <div class="block-heading">
+        <h3>Verified Order Record</h3>
+        <span class="mini-badge">${escapeHtml(snap.order_status)}</span>
+      </div>
+      <div class="issue-item">
+        <div><strong>${escapeHtml(snap.order_id)}</strong> &bull; ${escapeHtml(snap.product_name)} (${escapeHtml(snap.color_size)})</div>
+        <div class="hint-text">Serial: <code>${escapeHtml(snap.serial_number)}</code> &bull; Warranty: ${snap.warranty_active ? "Active (12m)" : "Expired"} &bull; 7d Exchange: ${snap.within_7d_exchange_window ? "Eligible" : "Out of window"}</div>
+        <div class="hint-text">Carrier: ${escapeHtml(snap.carrier || "N/A")} &bull; Tracking: ${escapeHtml(snap.tracking_number || "Pending")}</div>
+      </div>
+    `;
+  } else {
+    snapBox.classList.add("hidden");
+  }
+
   // Tool traces & evidence IDs
-  qs("#modelUsedBadge").textContent = latestAudit ? `${latestAudit.provider}: ${latestAudit.model_name}` : "not run";
+  const latLabel = latestAudit?.latency_ms != null ? ` · ${(latestAudit.latency_ms / 1000).toFixed(2)}s` : "";
+  const scoreLabel = latestAudit?.grounding_score != null ? ` · Grounding ${Math.round(latestAudit.grounding_score * 100)}%` : "";
+  qs("#modelUsedBadge").textContent = latestAudit ? `${latestAudit.model_name}${latLabel}${scoreLabel}` : "not run";
   const evidenceIds = draft?.cited_evidence_ids || latestAudit?.evidence_ids || [];
   qs("#evidenceBadgesRow").innerHTML = evidenceIds.length
     ? evidenceIds.map((id) => `<span class="evidence-pill">${escapeHtml(id)}</span>`).join("")
@@ -444,7 +466,17 @@ async function openKnowledgeTab(tab) {
       )
       .join("");
   } else {
-    const rows = await api("/api/audit-logs");
+    const [rows, metrics] = await Promise.all([api("/api/audit-logs"), api("/api/metrics")]);
+    const metricsStrip = qs("#knowledgeMetricsStrip");
+    metricsStrip.classList.remove("hidden");
+    metricsStrip.innerHTML = `
+      <span class="fact-inline"><strong>Tickets:</strong> ${metrics.total_tickets}</span>
+      <span class="fact-inline"><strong>Audit Runs:</strong> ${metrics.total_audit_runs}</span>
+      <span class="fact-inline"><strong>Injections Blocked:</strong> ${metrics.prompt_injections_blocked}</span>
+      <span class="fact-inline"><strong>Safety Escalations:</strong> ${metrics.safety_escalations}</span>
+      <span class="fact-inline"><strong>Claims Blocked:</strong> ${metrics.unsupported_claims_blocked}</span>
+      ${metrics.avg_grounding_score != null ? `<span class="fact-inline"><strong>Avg Grounding:</strong> ${Math.round(metrics.avg_grounding_score * 100)}%</span>` : ""}
+    `;
     box.innerHTML = rows.length
       ? rows
           .map(
@@ -456,12 +488,15 @@ async function openKnowledgeTab(tab) {
                 </div>
                 <div style="margin-top:6px"><strong>Tools:</strong> ${escapeHtml((a.chosen_tools || []).join(", "))} | <strong>Evidence:</strong> ${escapeHtml((a.evidence_ids || []).join(", "))}</div>
                 ${a.blocked_claims?.length ? `<div style="color:var(--accent-red);margin-top:4px"><strong>Blocked:</strong> ${escapeHtml(a.blocked_claims.join(" | "))}</div>` : ""}
-                <div class="hint-text" style="margin-top:4px">Provider: ${escapeHtml(a.provider)} (${escapeHtml(a.model_name)}) &bull; ${formatTime(a.created_at)}</div>
+                <div class="hint-text" style="margin-top:4px">${escapeHtml(a.provider)} (${escapeHtml(a.model_name)}) ${a.latency_ms != null ? `&bull; ${(a.latency_ms / 1000).toFixed(2)}s` : ""} ${a.grounding_score != null ? `&bull; Grounding ${Math.round(a.grounding_score * 100)}%` : ""} &bull; ${formatTime(a.created_at)}</div>
               </div>
             `
           )
           .join("")
       : `<div class="empty-state">No copilot audit runs yet. Select a ticket and click Run Copilot.</div>`;
+  }
+  if (tab !== "audits") {
+    qs("#knowledgeMetricsStrip")?.classList.add("hidden");
   }
 }
 
@@ -481,10 +516,25 @@ function bindEvents() {
   });
 
   qs("#runCopilotBtn").addEventListener("click", handleRunCopilot);
+  qs("#copyReplyBtn")?.addEventListener("click", async () => {
+    const text = qs("#proposedReplyBox").value.trim();
+    if (!text) return;
+    await navigator.clipboard?.writeText(text).catch(() => {});
+    showToast("Proposed reply copied");
+  });
   qs("#approveSendBtn").addEventListener("click", () => handleApproval("approve"));
   qs("#editApproveBtn").addEventListener("click", () => handleApproval("edit_and_approve"));
   qs("#rejectBtn").addEventListener("click", () => handleApproval("reject"));
   qs("#escalateBtn").addEventListener("click", () => handleApproval("escalate"));
+
+  document.addEventListener("keydown", (e) => {
+    if (e.altKey && (e.key === "ArrowDown" || e.key === "ArrowUp") && state.tickets.length > 0) {
+      e.preventDefault();
+      const idx = state.tickets.findIndex((t) => t.ticket_id === state.activeTicket?.ticket_id);
+      const nextIdx = e.key === "ArrowDown" ? Math.min(state.tickets.length - 1, idx + 1) : Math.max(0, idx - 1);
+      selectTicket(state.tickets[nextIdx].ticket_id);
+    }
+  });
 
   qs("#followUpForm").addEventListener("submit", handleFollowUpSubmit);
   qs("#newTicketForm").addEventListener("submit", handleNewTicketSubmit);

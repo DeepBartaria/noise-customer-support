@@ -129,7 +129,10 @@
         <div id="wbPaneDraft" class="wb-pane">
           <div class="draft-meta-row">
             <span class="field-label" style="margin:0">Proposed Customer Reply</span>
-            <span id="reviewStatusBadge" class="review-badge">ready_for_approval</span>
+            <div style="display:flex;align-items:center;gap:6px">
+              <button type="button" id="copyReplyBtn" class="chip" title="Copy proposed reply">Copy</button>
+              <span id="reviewStatusBadge" class="review-badge">ready_for_approval</span>
+            </div>
           </div>
 
           <textarea id="proposedReplyBox" rows="6" class="reply-editor" placeholder="Run Copilot to draft a policy-grounded reply..."></textarea>
@@ -152,6 +155,8 @@
 
         <!-- TAB 2: CONTEXT & TOOL TRACE -->
         <div id="wbPaneTrace" class="wb-pane hidden">
+          <div id="orderSnapshotCard" class="trace-section hidden"></div>
+
           <div class="trace-section">
             <div class="block-heading">
               <h3>Extracted Intents</h3>
@@ -219,11 +224,15 @@
         <h3>Knowledge Base (v2.4.0), Orders &amp; Audit Ledger</h3>
         <button type="button" class="icon-close" data-close="knowledgeDialog" aria-label="Close">&times;</button>
       </div>
-      <div class="modal-tabs">
-        <button type="button" class="chip active" data-tab="policies">Policies</button>
-        <button type="button" class="chip" data-tab="orders">Orders</button>
-        <button type="button" class="chip" data-tab="audits">Audit Trail</button>
+      <div class="modal-tabs" style="justify-content:space-between">
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button type="button" class="chip active" data-tab="policies">Policies</button>
+          <button type="button" class="chip" data-tab="orders">Orders</button>
+          <button type="button" class="chip" data-tab="audits">Audit Trail</button>
+        </div>
+        <a href="/api/audit-logs/export" class="btn btn-outline" download="noise_copilot_audit_logs.json">Export Audit JSON</a>
       </div>
+      <div id="knowledgeMetricsStrip" class="facts-strip hidden"></div>
       <div id="knowledgeTabContent" class="modal-scroll-body"></div>
     </div>
   </dialog>

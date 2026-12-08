@@ -210,6 +210,36 @@ def verify_and_enforce_grounding(
             "Review video and authorize eligible dock/unit replacement [POL-CHG-01]."
         )
 
+    # 7. Redact any unverified tracking or serial numbers not present in requester's observed orders
+    allowed_tracking = {
+        str(o.get("tracking_number")).upper()
+        for o in toolkit.observed_orders.values()
+        if o.get("tracking_number")
+    }
+    allowed_serials = {
+        str(o.get("serial_number")).upper()
+        for o in toolkit.observed_orders.values()
+        if o.get("serial_number")
+    }
+    for trk in set(re.findall(r"\bTRK-[A-Z0-9-]+\b", reply, re.IGNORECASE)):
+        if trk.upper() not in allowed_tracking:
+            blocked_claims.append(f"Redacted unverified tracking number '{trk}' not owned by requester.")
+            reply = re.sub(rf"\b{re.escape(trk)}\b", "[REDACTED-TRACKING]", reply, flags=re.IGNORECASE)
+    for ser in set(re.findall(r"\bVP-[A-Z0-9-]{4,}\b", reply, re.IGNORECASE)):
+        if ser.upper() not in allowed_serials:
+            blocked_claims.append(f"Redacted unverified serial number '{ser}' not owned by requester.")
+            reply = re.sub(rf"\b{re.escape(ser)}\b", "[REDACTED-SERIAL]", reply, flags=re.IGNORECASE)
+
+    # 8. Compute grounding score
+    unique_blocked = list(dict.fromkeys(blocked_claims))
+    grounding_score = 1.0
+    if not valid_citations:
+        grounding_score -= 0.35
+    if order_missing or no_policy_match:
+        grounding_score -= 0.25
+    grounding_score -= 0.20 * len(unique_blocked)
+    grounding_score = round(max(0.15, min(1.0, grounding_score)), 2)
+
     return CopilotDraftOutput(
         proposed_reply=reply.strip(),
         internal_next_action=next_action.strip(),
@@ -218,6 +248,7 @@ def verify_and_enforce_grounding(
         cited_evidence_ids=valid_citations,
         promised_remedies=promised,
         escalation_reason=escalation_reason,
-        blocked_unsupported_claims=list(dict.fromkeys(blocked_claims)),
-        confidence=draft.confidence if not blocked_claims else min(draft.confidence, 0.55),
+        blocked_unsupported_claims=unique_blocked,
+        grounding_score=grounding_score,
+        confidence=draft.confidence if not unique_blocked else min(draft.confidence, 0.55),
     )

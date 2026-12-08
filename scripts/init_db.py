@@ -7,14 +7,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from sqlalchemy import inspect
 
-from backend.database import Base, SessionLocal, active_database_url, engine
+from backend.database import SessionLocal, active_database_url, engine, ensure_schema_columns
 from backend.seed_data import seed_database
 
 
 def main() -> None:
     print(f"Database URL target: {active_database_url}")
     print(f"SQLAlchemy dialect : {engine.dialect.name}")
-    Base.metadata.create_all(bind=engine)
+    ensure_schema_columns(engine)
     with SessionLocal() as db:
         counts = seed_database(db)
     inspector = inspect(engine)

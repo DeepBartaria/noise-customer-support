@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import time
 from typing import Any
 import uuid
 
@@ -347,7 +348,7 @@ def _call_openrouter_with_tools(
         client = OpenAI(
             base_url=settings.openrouter_base_url,
             api_key=settings.openrouter_api_key,
-            timeout=25.0,
+            timeout=20.0,
         )
         system_prompt = (
             "You are Noise Support Copilot for a wearable-device brand. "
@@ -370,6 +371,8 @@ def _call_openrouter_with_tools(
                 "model": settings.openrouter_model,
                 "messages": messages,
                 "temperature": 0.1,
+                "max_tokens": 700,
+                "extra_body": {"reasoning": {"effort": "low"}},
             }
             if step < 2:
                 kwargs["tools"] = OPENAI_TOOL_SCHEMAS
@@ -452,6 +455,7 @@ def run_copilot_for_ticket(
     force_provider: str | None = None,
 ) -> CopilotRunResponse:
     """Full end-to-end copilot pipeline: context extraction -> tool calling -> grounding -> audit trail."""
+    t_start = time.perf_counter()
     prior_count = max(0, len(ticket.messages) - 1)
     context = extract_customer_context(
         raw_message=latest_message.raw_body,
@@ -468,6 +472,9 @@ def run_copilot_for_ticket(
 
     # Always run core deterministic retrieval so evidence is complete & repeatable
     tool_outputs = _run_required_deterministic_tools(ticket, context, toolkit)
+    if context.order_id and context.order_id in toolkit.observed_orders:
+        known_facts["order_snapshot"] = toolkit.observed_orders[context.order_id]
+
     prompt_payload = build_untrusted_prompt_payload(ticket.ticket_id, ticket.customer_id, context, tool_outputs)
 
     provider_pref = (force_provider or settings.llm_provider or "openrouter").lower()
@@ -476,8 +483,13 @@ def run_copilot_for_ticket(
     used_provider = "deterministic"
     used_model = "deterministic-policy-engine-v2.4"
 
-    # Use OpenRouter (openrouter/free) as the sole external LLM provider
-    if provider_pref in ("openrouter", "auto") and settings.openrouter_api_key:
+    # Hard safety/security gates short-circuit deterministically; otherwise route exclusively via OpenRouter
+    hard_security_or_safety = (
+        context.safety_risk_detected
+        or context.prompt_injection_detected
+        or bool(toolkit.access_denied_events)
+    )
+    if provider_pref in ("openrouter", "auto") and settings.openrouter_api_key and not hard_security_or_safety:
         draft, raw_output, resolved_model = _call_openrouter_with_tools(prompt_payload, toolkit)
         if draft:
             used_provider = "openrouter"
@@ -495,6 +507,7 @@ def run_copilot_for_ticket(
         toolkit=toolkit,
         known_facts=known_facts,
     )
+    latency_ms = max(1, int((time.perf_counter() - t_start) * 1000))
 
     # Update Ticket State (NEVER mark as sent without explicit agent approval!)
     ticket.categories = list(dict.fromkeys([*(ticket.categories or []), *context.categories]))
@@ -536,6 +549,8 @@ def run_copilot_for_ticket(
         review_status=verified_draft.review_status,
         approval_decision="escalated" if verified_draft.review_status == "escalated" else "pending",
         final_status=ticket.status,
+        latency_ms=latency_ms,
+        grounding_score=verified_draft.grounding_score,
     )
     db.add(audit_entry)
     db.commit()

@@ -67,6 +67,7 @@ class CopilotDraftOutput(BaseModel):
     promised_remedies: list[str] = Field(default_factory=list)
     escalation_reason: str | None = None
     blocked_unsupported_claims: list[str] = Field(default_factory=list)
+    grounding_score: float = Field(default=1.0, ge=0.0, le=1.0)
     confidence: float = Field(default=0.75, ge=0.0, le=1.0)
 
 
@@ -144,8 +145,22 @@ class AuditLogOut(BaseModel):
     approval_decision: str
     approved_by: str | None
     final_status: str
+    latency_ms: int | None = None
+    grounding_score: float | None = None
     created_at: datetime
     decided_at: datetime | None
+
+
+class MetricsOut(BaseModel):
+    total_tickets: int
+    by_status: dict[str, int]
+    by_category: dict[str, int]
+    total_audit_runs: int
+    prompt_injections_blocked: int
+    safety_escalations: int
+    unsupported_claims_blocked: int
+    avg_latency_ms: int | None
+    avg_grounding_score: float | None
 
 
 class TicketSummaryOut(BaseModel):

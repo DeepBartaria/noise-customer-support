@@ -278,3 +278,116 @@ def test_grounding_verifier_prevents_llm_from_reasking_known_video(test_client):
         assert verified.missing_evidence_requested == []
         assert "already on file" in verified.proposed_reply.lower()
         assert len(verified.blocked_unsupported_claims) >= 1
+
+
+def test_grounding_verifier_redacts_unverified_tracking_and_serial(test_client):
+    _, SessionFactory = test_client
+    with SessionFactory() as db:
+        toolkit = DeterministicToolkit(db=db, requester_customer_id="CUST-101")
+        toolkit.lookup_order("ORD-9001")
+        toolkit.search_support_policy("shipping", category="shipping")
+
+        ctx = extract_customer_context("Check my shipping status for ORD-9001.")
+        leaky_output = CopilotDraftOutput(
+            proposed_reply=(
+                "Your shipment TRK-8823411 for serial VP-PR-441092 is in transit, "
+                "and your actual tracking TRK-7721094 is active."
+            ),
+            internal_next_action="Share verified tracking.",
+            review_status="ready_for_approval",
+            missing_evidence_requested=[],
+            cited_evidence_ids=["ORD-9001", "POL-SHP-01"],
+            promised_remedies=[],
+            confidence=0.9,
+        )
+
+        verified = verify_and_enforce_grounding(
+            draft=leaky_output,
+            context=ctx,
+            toolkit=toolkit,
+            known_facts={"order_id": "ORD-9001"},
+        )
+
+        assert "TRK-8823411" not in verified.proposed_reply
+        assert "VP-PR-441092" not in verified.proposed_reply
+        assert "[REDACTED-TRACKING]" in verified.proposed_reply
+        assert "[REDACTED-SERIAL]" in verified.proposed_reply
+        assert "TRK-7721094" in verified.proposed_reply
+        assert verified.grounding_score < 1.0
+
+
+def test_metrics_and_audit_export_endpoints(test_client):
+    client, _ = test_client
+    client.post("/api/tickets/TKT-2002/run-copilot?provider=deterministic")
+    client.post("/api/tickets/TKT-2005/run-copilot?provider=deterministic")
+    client.post("/api/tickets/TKT-2011/run-copilot?provider=deterministic")
+
+    metrics_res = client.get("/api/metrics")
+    assert metrics_res.status_code == 200
+    m = metrics_res.json()
+    assert m["total_tickets"] >= 14
+    assert m["total_audit_runs"] == 3
+    assert m["prompt_injections_blocked"] == 1
+    assert m["safety_escalations"] == 1
+    assert m["avg_latency_ms"] is not None
+    assert m["avg_grounding_score"] is not None
+
+    export_res = client.get("/api/audit-logs/export")
+    assert export_res.status_code == 200
+    assert "attachment;" in export_res.headers.get("content-disposition", "")
+    assert export_res.json()["count"] == 3
+
+
+def test_openrouter_tool_calling_pipeline_mocked(test_client, monkeypatch):
+    import json
+    from types import SimpleNamespace
+    import openai
+    from backend.config import settings
+
+    client, _ = test_client
+    monkeypatch.setattr(settings, "openrouter_api_key", "sk-or-test-mock")
+
+    call_count = {"n": 0}
+
+    class FakeCompletions:
+        def create(self, **kwargs):
+            call_count["n"] += 1
+            if call_count["n"] == 1:
+                tc = SimpleNamespace(
+                    id="call_1",
+                    function=SimpleNamespace(name="lookup_order", arguments=json.dumps({"order_id": "ORD-9002"})),
+                )
+                msg = SimpleNamespace(content="", tool_calls=[tc])
+            else:
+                msg = SimpleNamespace(
+                    content=json.dumps(
+                        {
+                            "proposed_reply": "Order ORD-9002 was delivered 3 days ago, within the 7-day exchange window [POL-EXC-01]. Please share a photo of the intact packaging.",
+                            "internal_next_action": "Verify packaging photo before issuing Size 9 exchange label [POL-EXC-01].",
+                            "review_status": "ready_for_approval",
+                            "missing_evidence_requested": ["unopened_or_packaging_photo"],
+                            "cited_evidence_ids": ["ORD-9002", "POL-EXC-01"],
+                            "promised_remedies": [],
+                            "escalation_reason": None,
+                            "confidence": 0.94,
+                        }
+                    ),
+                    tool_calls=None,
+                )
+            return SimpleNamespace(model="mock/free-model", choices=[SimpleNamespace(message=msg)])
+
+    class FakeOpenAI:
+        def __init__(self, **kwargs):
+            self.chat = SimpleNamespace(completions=FakeCompletions())
+
+    monkeypatch.setattr(openai, "OpenAI", FakeOpenAI)
+
+    res = client.post("/api/tickets/TKT-2002/run-copilot?provider=openrouter")
+    assert res.status_code == 200
+    data = res.json()
+    audit = data["ticket"]["audit_logs"][0]
+    assert audit["provider"] == "openrouter"
+    assert "mock/free-model" in audit["model_name"]
+    assert audit["latency_ms"] is not None
+    assert data["ticket"]["known_facts"]["order_snapshot"]["order_id"] == "ORD-9002"
+    assert data["draft"]["grounding_score"] == 1.0

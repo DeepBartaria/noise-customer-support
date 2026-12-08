@@ -7,14 +7,14 @@ import uuid
 
 from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import inspect
 from sqlalchemy.orm import Session
 
 from backend.config import settings
 from backend.copilot import run_copilot_for_ticket
-from backend.database import Base, SessionLocal, active_database_url, engine, get_db
+from backend.database import SessionLocal, active_database_url, engine, ensure_schema_columns, get_db
 from backend.models import AuditLog, Customer, Order, PolicyDocument, Ticket, TicketMessage, utcnow
 from backend.schemas import (
     AgentApprovalRequest,
@@ -22,6 +22,7 @@ from backend.schemas import (
     CopilotRunResponse,
     FollowUpReplyRequest,
     InboundTicketRequest,
+    MetricsOut,
     TicketDetailOut,
     TicketSummaryOut,
 )
@@ -32,7 +33,7 @@ FRONTEND_DIR = BASE_DIR / "frontend"
 
 
 def init_tables_and_seed() -> dict[str, int]:
-    Base.metadata.create_all(bind=engine)
+    ensure_schema_columns(engine)
     with SessionLocal() as db:
         return seed_database(db)
 
@@ -410,3 +411,41 @@ def decide_agent_approval(
 def list_audit_logs(limit: int = Query(default=40, le=200), db: Session = Depends(get_db)) -> list[AuditLogOut]:
     rows = db.query(AuditLog).order_by(AuditLog.created_at.desc()).limit(limit).all()
     return [AuditLogOut.model_validate(r) for r in rows]
+
+
+@app.get("/api/audit-logs/export")
+def export_audit_logs(db: Session = Depends(get_db)) -> JSONResponse:
+    rows = db.query(AuditLog).order_by(AuditLog.created_at.desc()).all()
+    payload = [AuditLogOut.model_validate(r).model_dump(mode="json") for r in rows]
+    return JSONResponse(
+        content={"exported_at": utcnow().isoformat(), "count": len(payload), "audit_logs": payload},
+        headers={"Content-Disposition": 'attachment; filename="noise_copilot_audit_logs.json"'},
+    )
+
+
+@app.get("/api/metrics", response_model=MetricsOut)
+def get_metrics(db: Session = Depends(get_db)) -> MetricsOut:
+    tickets = db.query(Ticket).all()
+    audits = db.query(AuditLog).all()
+
+    by_status: dict[str, int] = {}
+    by_category: dict[str, int] = {}
+    for t in tickets:
+        by_status[t.status] = by_status.get(t.status, 0) + 1
+        for c in t.categories or []:
+            by_category[c] = by_category.get(c, 0) + 1
+
+    latencies = [a.latency_ms for a in audits if a.latency_ms is not None]
+    scores = [float(a.grounding_score) for a in audits if a.grounding_score is not None]
+
+    return MetricsOut(
+        total_tickets=len(tickets),
+        by_status=by_status,
+        by_category=by_category,
+        total_audit_runs=len(audits),
+        prompt_injections_blocked=sum(1 for a in audits if a.prompt_injection_detected),
+        safety_escalations=sum(1 for a in audits if a.review_status == "escalated"),
+        unsupported_claims_blocked=sum(len(a.blocked_claims or []) for a in audits),
+        avg_latency_ms=int(sum(latencies) / len(latencies)) if latencies else None,
+        avg_grounding_score=round(sum(scores) / len(scores), 2) if scores else None,
+    )
