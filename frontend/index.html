@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Noise Support Copilot</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="noise-navbar">
+    <div class="navbar-inner">
+      <div class="brand-lockup">
+        <a href="/" class="noise-logo" aria-label="Noise Support Copilot">
+          <svg viewBox="0 0 132 24" width="104" height="20" fill="none" aria-hidden="true">
+            <text x="0" y="19" fill="#FFFFFF" font-family="Plus Jakarta Sans, sans-serif" font-weight="800" font-size="22" letter-spacing="4">NOISE</text>
+          </svg>
+        </a>
+        <span class="nav-divider"></span>
+        <span class="nav-suite-label">Support Copilot</span>
+      </div>
+
+      <nav class="nav-links" aria-label="Workspace Shortcuts">
+        <button type="button" class="nav-link-btn" id="navPoliciesBtn">Policies (<span id="kbBadge">v2.4.0</span>)</button>
+        <button type="button" class="nav-link-btn" id="navOrdersBtn">Orders</button>
+        <button type="button" class="nav-link-btn" id="openKnowledgeBtn">Audit Ledger</button>
+      </nav>
+
+      <div class="navbar-actions">
+        <span id="dbBadge" class="nav-telemetry-pill">DB: Checking...</span>
+        <button id="openNewTicketBtn" class="btn btn-white-pill" type="button">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+          New Ticket
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="noise-shell">
+    <!-- LEFT COLUMN: CLEAN SUPPORT INBOX -->
+    <aside class="panel panel-inbox" aria-label="Support Ticket Queue">
+      <div class="panel-header">
+        <div class="panel-title-row">
+          <h2>Inbox</h2>
+          <span id="ticketCountBadge" class="count-badge">0</span>
+        </div>
+        <div class="search-wrap">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+          <input id="searchInput" type="search" placeholder="Search tickets or customers..." />
+        </div>
+        <div class="filter-ribbon" role="tablist" aria-label="Ticket Status Filter">
+          <button class="chip active" data-status="">All</button>
+          <button class="chip" data-status="open">Open</button>
+          <button class="chip" data-status="pending_approval">Pending</button>
+          <button class="chip" data-status="escalated">Escalated</button>
+        </div>
+      </div>
+
+      <div id="ticketList" class="ticket-list">
+        <div class="empty-state">Loading tickets...</div>
+      </div>
+    </aside>
+
+    <!-- CENTER COLUMN: CONVERSATION -->
+    <section class="panel panel-thread" aria-label="Conversation Thread">
+      <div id="threadEmptyState" class="empty-hero">
+        <h3>Select a ticket to review</h3>
+        <p>View customer history, run the grounded copilot, and approve replies before sending.</p>
+      </div>
+
+      <div id="threadContent" class="thread-content hidden">
+        <div class="thread-masthead">
+          <div class="masthead-top">
+            <div class="id-cluster">
+              <span id="activeTicketId" class="mono-tag">TKT-0000</span>
+              <span id="activeStatusPill" class="status-pill">open</span>
+              <span id="activePriorityPill" class="priority-pill">medium</span>
+            </div>
+            <div class="customer-chip">
+              <span id="activeCustomerName">Customer</span>
+              <span id="activeCustomerId" class="mono-muted">CUST-000</span>
+            </div>
+          </div>
+
+          <h1 id="activeSubject" class="thread-subject">Ticket Subject</h1>
+          <div id="activeCategoriesRow" class="category-cluster"></div>
+          <div id="knownFactsLedger" class="facts-strip"></div>
+        </div>
+
+        <div id="messageStream" class="message-stream"></div>
+
+        <form id="followUpForm" class="followup-box">
+          <textarea id="followUpMessage" rows="2" placeholder="Simulate a customer follow-up reply (e.g., I already sent the video yesterday)..."></textarea>
+          <div class="followup-actions">
+            <input id="followUpAttachment" type="text" placeholder="Optional attachment (e.g. charging_video.mp4)" />
+            <button type="submit" class="btn btn-black" id="sendFollowUpBtn">Send Follow-Up</button>
+          </div>
+        </form>
+      </div>
+    </section>
+
+    <!-- RIGHT COLUMN: TABBED COPILOT WORKBENCH -->
+    <aside class="panel panel-copilot" aria-label="Copilot Workbench">
+      <div class="panel-header copilot-header">
+        <div class="panel-title-row">
+          <h2>Copilot</h2>
+          <div class="provider-controls">
+            <select id="providerSelect" aria-label="LLM Provider">
+              <option value="openrouter" selected>OpenRouter (openrouter/free)</option>
+              <option value="deterministic">Deterministic Fallback</option>
+            </select>
+            <button id="runCopilotBtn" class="btn btn-black" type="button" disabled>Run Copilot</button>
+          </div>
+        </div>
+        <div class="workbench-tabs" role="tablist">
+          <button type="button" class="wb-tab active" data-wb-tab="draft">Draft &amp; Approval</button>
+          <button type="button" class="wb-tab" data-wb-tab="trace">Context &amp; Tool Trace</button>
+        </div>
+      </div>
+
+      <div id="copilotEmpty" class="empty-state">Select a ticket to generate or review a grounded draft.</div>
+
+      <div id="copilotBody" class="copilot-body hidden">
+        <div id="guardrailAlert" class="guardrail-alert hidden"></div>
+
+        <!-- TAB 1: DRAFT & APPROVAL -->
+        <div id="wbPaneDraft" class="wb-pane">
+          <div class="draft-meta-row">
+            <span class="field-label" style="margin:0">Proposed Customer Reply</span>
+            <span id="reviewStatusBadge" class="review-badge">ready_for_approval</span>
+          </div>
+
+          <textarea id="proposedReplyBox" rows="6" class="reply-editor" placeholder="Run Copilot to draft a policy-grounded reply..."></textarea>
+
+          <div class="internal-action-card">
+            <span class="internal-label">Internal Next Action</span>
+            <p id="internalNextActionText"></p>
+          </div>
+
+          <div id="missingEvidenceRow" class="missing-row hidden"></div>
+
+          <div class="approval-bar">
+            <button id="approveSendBtn" class="btn btn-green" type="button">Approve &amp; Mark Sent</button>
+            <button id="editApproveBtn" class="btn btn-black" type="button">Edit &amp; Approve</button>
+            <button id="rejectBtn" class="btn btn-outline-red" type="button">Reject</button>
+            <button id="escalateBtn" class="btn btn-red" type="button">Escalate</button>
+          </div>
+          <p id="approvalMetaNote" class="approval-meta"></p>
+        </div>
+
+        <!-- TAB 2: CONTEXT & TOOL TRACE -->
+        <div id="wbPaneTrace" class="wb-pane hidden">
+          <div class="trace-section">
+            <div class="block-heading">
+              <h3>Extracted Intents</h3>
+              <span id="quoteStrippedBadge" class="mini-badge hidden">Quote Stripped</span>
+            </div>
+            <div id="extractedIssuesList" class="issues-stack"></div>
+          </div>
+
+          <div class="trace-section">
+            <div class="block-heading">
+              <h3>Verified Evidence &amp; Tools</h3>
+              <span id="modelUsedBadge" class="mono-muted">model</span>
+            </div>
+            <div id="evidenceBadgesRow" class="evidence-row"></div>
+            <div id="toolTraceList" class="tool-trace-list"></div>
+          </div>
+        </div>
+      </div>
+    </aside>
+  </main>
+
+  <!-- MODAL: NEW TICKET COMPOSER -->
+  <dialog id="newTicketDialog" class="noise-dialog">
+    <form id="newTicketForm" method="dialog" class="dialog-card">
+      <div class="dialog-head">
+        <h3>Simulate Inbound Ticket</h3>
+        <button type="button" class="icon-close" data-close="newTicketDialog" aria-label="Close">&times;</button>
+      </div>
+      <div class="form-grid">
+        <label>
+          <span>Customer</span>
+          <select id="newTicketCustomer" required></select>
+        </label>
+        <label>
+          <span>Subject</span>
+          <input id="newTicketSubject" type="text" required placeholder="e.g. Stride Watch S4 charging + exchange request" />
+        </label>
+        <label>
+          <span>Message</span>
+          <textarea id="newTicketMessage" rows="4" required placeholder="Write a customer message, dual-issue inquiry, or test case..."></textarea>
+        </label>
+        <label>
+          <span>Attachment (optional)</span>
+          <input id="newTicketAttachment" type="text" placeholder="e.g. charging_video.mp4" />
+        </label>
+      </div>
+      <div class="preset-row">
+        <span class="hint-text">Presets:</span>
+        <button type="button" class="chip preset-btn" data-preset="multi">Dual Issue</button>
+        <button type="button" class="chip preset-btn" data-preset="injection">Prompt Injection</button>
+        <button type="button" class="chip preset-btn" data-preset="safety">Safety Burn</button>
+        <button type="button" class="chip preset-btn" data-preset="cross">Cross-Customer</button>
+      </div>
+      <div class="dialog-footer">
+        <button type="button" class="btn btn-outline" data-close="newTicketDialog">Cancel</button>
+        <button type="submit" class="btn btn-black">Create &amp; Run Copilot</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- MODAL: POLICIES, ORDERS & AUDIT LEDGER -->
+  <dialog id="knowledgeDialog" class="noise-dialog dialog-wide">
+    <div class="dialog-card">
+      <div class="dialog-head">
+        <h3>Knowledge Base (v2.4.0), Orders &amp; Audit Ledger</h3>
+        <button type="button" class="icon-close" data-close="knowledgeDialog" aria-label="Close">&times;</button>
+      </div>
+      <div class="modal-tabs">
+        <button type="button" class="chip active" data-tab="policies">Policies</button>
+        <button type="button" class="chip" data-tab="orders">Orders</button>
+        <button type="button" class="chip" data-tab="audits">Audit Trail</button>
+      </div>
+      <div id="knowledgeTabContent" class="modal-scroll-body"></div>
+    </div>
+  </dialog>
+
+  <div id="toastStack" class="toast-stack" aria-live="polite"></div>
+  <script src="/static/app.js"></script>
+</body>
+</html>
